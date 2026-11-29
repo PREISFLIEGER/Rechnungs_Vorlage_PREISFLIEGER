@@ -419,7 +419,11 @@ dialog::backdrop{background:rgb(10 14 30 / .5)}
       <p class="hint">Steht in WordPress unter <b>WooCommerce → PREISFLIEGER Sync → Rechnungs-App</b>. Dort kopieren und hier einfügen – auf PC und Handy je einmal. Wird nur auf diesem Gerät gespeichert.</p>
       <label class="f chk"><input type="checkbox" id="s-shop-buchen" data-s="shop.buchen"> Verkäufe im Shop-Lager buchen (bei „Fertig &amp; speichern“)</label>
       <label class="f chk"><input type="checkbox" id="s-shop-feed" data-s="shop.feed"> Artikelliste und Lagerstand aus dem Shop laden (statt artikel.csv)</label>
-      <label class="f chk"><input type="checkbox" id="s-lager-excel" data-s="lagerExcel"> Lagerbuchungen weiterhin für die Excel schreiben (_lagerbuchungen.csv)</label>
+      <label class="f chk"><input type="checkbox" id="s-shop-ablage" data-s="shop.ablage"> Rechnungen (PDF), Kunden und Verlauf im Shop ablegen und zwischen PC und Handy abgleichen (statt OneDrive)</label>
+      <p class="hint">Die PDFs liegen geschützt im Shop (WordPress → WooCommerce → 🧾 Rechnungen (App)). „Senden“ verschickt einen Link zum PDF im Shop. Damit braucht die App kein OneDrive/Azure mehr.</p>
+      <div class="row"><button class="btn small" id="btn-od-uebernahme" type="button">📥 Einmalig: alles aus OneDrive in den Shop übernehmen</button><span class="hint" id="od-uebernahme-status"></span></div>
+      <p class="hint">Holt Kunden, Verlauf und Nummern-Stand sowie alle Rechnungs-PDFs (Ordner Preisflieger 2025, 2026 …) aus OneDrive in den Shop. Die Dateien in OneDrive bleiben unverändert. Nur einmal nötig, auf einem Gerät – solange die OneDrive-Anmeldung noch geht.</p>
+      <label class="f chk"><input type="checkbox" id="s-lager-excel" data-s="lagerExcel"> Lagerbuchungen weiterhin für die Excel schreiben (_lagerbuchungen.csv) – nur ohne Shop-Ablage</label>
       <div class="row"><button class="btn small" id="btn-shop-test" type="button">Verbindung testen</button><span class="hint" id="shop-status"></span></div>
     </div></section>
 
@@ -485,7 +489,7 @@ const DEFAULTS = {
   preisModus: 'netto', feedPreis: 'netto', standardUst: '20', skontoTage: '10', skontoProz: '',
   feedUrl: 'artikel.csv', nummernFormat: 'RE_{JJ}_{N}', dateiName: '{NR} {KUNDE}', bedingungen: BEDINGUNGEN,
   lagerPfad: 'PREISFLIEGER/Produktlisten/Produktliste', lagerExcel: true,
-  shop: { zugang: '', buchen: false, feed: false },
+  shop: { zugang: '', buchen: false, feed: false, ablage: true },
   gsText: 'Der Gutschriftbetrag von {BETRAG} wird Ihnen überwiesen bzw. mit offenen Beträgen verrechnet.', gsBedingungen: '',
   od: { clientId: '3efe35a6-1e8c-4e5a-9afb-fd7e09a3fca7', ordner: 'Rechnungen', jahresOrdner: 'Preisflieger {JJJJ}',
         link: 'https://1drv.ms/f/c/cf660f8fc97bad14/IgBj1ZZZdngOQY13-ejuata2ASemxCEWKScN9_w_uQ0MNUg?e=rJMasQ', ziel: null },
@@ -1337,7 +1341,10 @@ $('#btn-save').onclick = async () => {
   try {
     const blob = buildPdf().output('blob'), name = pdfName();
     let where = '';
-    if (S.od.clientId) {
+    if (ablageShop()) {
+      try { await shopUpload(blob, name); where = 'Shop › Rechnungen ' + (inv.datum || today()).slice(0, 4); }
+      catch (e) { toast('Shop: ' + e.message + ' – PDF wird stattdessen heruntergeladen.', 'err', null, 7000); download(blob, name); where = 'Download'; }
+    } else if (S.od.clientId) {
       try { await odUpload(blob, name); where = `OneDrive › ${(S.od.ziel?.name || S.od.ordner || 'Rechnungen')} › ${jahresOrdner(inv.datum)}`; }
       catch (e) {
         if (e.needsLogin) { toast('OneDrive-Anmeldung nötig.', 'err', { label: 'Anmelden', fn: () => odLogin().then(() => btn.click()) }); return; }
@@ -1433,17 +1440,23 @@ async function openSend(x) {
   $('#send-mail-to').textContent = k.mail ? 'an ' + k.mail : 'keine E-Mail beim Kunden eingetragen';
   $('#send-wa-to').textContent = waNummer(k.tel) ? 'an ' + k.tel : 'keine Telefonnummer beim Kunden eingetragen';
   $('#send-mail').disabled = true; $('#send-wa').disabled = true;
-  $('#send-text').value = sendText(x, x.odLink || '');
+  $('#send-text').value = sendText(x, x.shopLink || x.odLink || '');
   $('#dlg-send').showModal();
-  let link = x.odLink || '';
-  if (!link && S.od.clientId) {
+  let link = x.shopLink || x.odLink || '';
+  if (!link && ablageShop()) {
+    $('#send-info').textContent = 'Link zum PDF wird im Shop erstellt …';
+    try { link = await shopLink(x); } catch (e) { link = ''; $('#send-info').textContent = 'Kein Link möglich (' + e.message + '). E-Mail/WhatsApp gehen trotzdem – das PDF dann über „Als Anhang teilen“ schicken.'; }
+    if (sendX !== x) return;
+    $('#send-text').value = sendText(x, link);
+    if (link) $('#send-info').textContent = 'Der Kunde bekommt einen Link zum PDF im Shop (nur ansehen/herunterladen, nur mit diesem Link erreichbar).';
+  } else if (!link && S.od.clientId) {
     $('#send-info').textContent = 'Link zum PDF wird in OneDrive erstellt …';
     try { link = await odLink(x); } catch (e) { link = ''; $('#send-info').textContent = 'Kein Link möglich (' + e.message + '). E-Mail/WhatsApp gehen trotzdem – das PDF dann über „Als Anhang teilen“ schicken.'; }
     if (sendX !== x) return;
     $('#send-text').value = sendText(x, link);
   }
-  if (link) $('#send-info').textContent = 'Der Kunde bekommt einen Link zum PDF in deinem OneDrive (nur ansehen/herunterladen, nur mit diesem Link erreichbar).';
-  else if (!S.od.clientId) $('#send-info').textContent = 'Ohne OneDrive-Verbindung kein Link – das PDF über „Als Anhang teilen“ schicken.';
+  if (link && !x.shopLink && x.odLink) $('#send-info').textContent = 'Der Kunde bekommt einen Link zum PDF in deinem OneDrive (nur ansehen/herunterladen, nur mit diesem Link erreichbar).';
+  else if (!link && !ablageShop() && !S.od.clientId) $('#send-info').textContent = 'Ohne OneDrive-Verbindung kein Link – das PDF über „Als Anhang teilen“ schicken.';
   $('#send-mail').disabled = !k.mail; $('#send-wa').disabled = !waNummer(k.tel);
 }
 $('#send-mail').onclick = () => {
@@ -1613,6 +1626,7 @@ async function odLogin() {
 // Hinweis oben, wenn OneDrive nicht verbunden ist – mit Knopf zum sofortigen Anmelden
 async function odBanner() {
   const el = $('#od-banner'), tx = $('#od-banner-text'), bt = $('#btn-od-banner'); if (!el) return;
+  if (ablageShop()) { el.hidden = true; return; }
   if (!S.od.clientId) { tx.textContent = '⚠ OneDrive ist nicht eingerichtet – Rechnungen, Kunden und Verlauf werden nicht zwischen PC und Handy abgeglichen.'; bt.textContent = 'Einstellungen öffnen'; el.hidden = false; return; }
   try { await odToken(); el.hidden = true; }
   catch (e) { tx.textContent = '⚠ Nicht mit OneDrive verbunden' + (/abgelaufen/.test(e.message) ? ' (Anmeldung abgelaufen)' : '') + ' – Rechnungs-PDFs landen nicht in OneDrive, und PC/Handy werden nicht abgeglichen.'; bt.textContent = 'Jetzt anmelden'; el.hidden = false; }
@@ -1640,6 +1654,89 @@ async function odUpload(blob, name, x = inv) {
 }
 const SYNC_FILE = '_rechnungsapp-daten.json', ART_FILE = '_rechnungsapp-artikel.json';
 
+/* ---------- Ablage im Shop (statt OneDrive/Azure, 29.11.2026) ---------- */
+const ablageShop = () => !!shopZugang() && S.shop?.ablage !== false;
+async function shopPost(pfad, body) {
+  const res = await fetch(shopUrl(pfad), { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, cache: 'no-store', body: JSON.stringify(body) });
+  let j = null; try { j = await res.json(); } catch (e) { }
+  if (!res.ok && res.status !== 404 && res.status !== 409) throw new Error(res.status === 403 ? 'Zugang falsch (Schlüssel prüfen)' : (j && j.message) || 'HTTP ' + res.status);
+  return { status: res.status, j };
+}
+const blobB64 = blob => new Promise((ok, err) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => err(r.error); r.readAsDataURL(blob); });
+const ablageJahr = x => String((x && x.datum) || today()).slice(0, 4);
+async function shopUpload(blob, name, x = inv, nurNeu = false) {
+  const r = await shopPost('pdf', { name, jahr: ablageJahr(x), pdf: await blobB64(blob), nurNeu: !!nurNeu });
+  if (r.status !== 200) throw new Error((r.j && r.j.message) || 'HTTP ' + r.status);
+  return r.j;
+}
+async function shopLink(x) {
+  if (x.shopLink) return x.shopLink;
+  const name = pdfName(x);
+  let r = await shopPost('link', { name, jahr: ablageJahr(x) });
+  if (r.status === 404) { await shopUpload(buildPdf(x).output('blob'), name, x); r = await shopPost('link', { name, jahr: ablageJahr(x) }); }   // ältere Rechnung noch nicht im Shop → jetzt ablegen
+  if (r.status !== 200 || !r.j?.url) throw new Error((r.j && r.j.message) || 'HTTP ' + r.status);
+  const url = r.j.url; x.shopLink = url;
+  const hist = store.get('verlauf', []); const hh = hist.find(e => e.nr === x.nr); if (hh) { hh.inv.shopLink = url; store.set('verlauf', hist); }
+  if (inv.nr === x.nr) { inv.shopLink = url; saveDraft(); }
+  return url;
+}
+let shopSyncLaeuft = null;
+function syncShop(push) {
+  if (shopSyncLaeuft) return shopSyncLaeuft.then(() => push ? syncShop(true) : true);
+  shopSyncLaeuft = (async () => {
+    try {
+      for (let versuch = 0; versuch < 3; versuch++) {
+        const res = await fetch(shopUrl('daten') + '&v=' + Date.now(), { cache: 'no-store' });
+        if (!res.ok) throw new Error(res.status === 403 ? 'Zugang falsch' : 'HTTP ' + res.status);
+        const g = await res.json();
+        if (g.daten) mergeData(g.daten);
+        if (!push && g.daten) { renderKunden(); return true; }
+        const data = { app: 'preisflieger-rechnung', zaehler: getCounter(), kunden: store.get('kunden', {}), kundenGeloescht: store.get('kundenGeloescht', {}), verlaufGeloescht: store.get('verlaufGeloescht', {}), verlauf: store.get('verlauf', []).slice(0, 500) };
+        const p = await shopPost('daten', { daten: data, stand: g.stand || '' });
+        if (p.status === 200) { renderKunden(); return true; }
+        if (p.status !== 409) throw new Error('HTTP ' + p.status);   // 409: anderes Gerät war schneller → neu holen, mischen, nochmal
+      }
+      return false;
+    } catch (e) { return false; }
+    finally { shopSyncLaeuft = null; }
+  })();
+  return shopSyncLaeuft;
+}
+// Einmalige Übernahme aus OneDrive: Kunden/Verlauf/Zähler + alle Rechnungs-PDFs der Jahresordner
+async function uebernahmeAusOneDrive() {
+  const st = $('#od-uebernahme-status'), btn = $('#btn-od-uebernahme');
+  if (!shopZugang()) { st.textContent = 'Zuerst oben den Shop-Zugang eintragen.'; return; }
+  if (!S.od.clientId) { st.textContent = 'Keine OneDrive-Verbindung eingerichtet.'; return; }
+  try { await odToken(); } catch (e) { st.textContent = 'Bitte zuerst bei OneDrive anmelden („Mit OneDrive verbinden“ weiter unten) und dann nochmal.'; return; }
+  btn.disabled = true;
+  try {
+    st.textContent = 'Lese Kunden und Verlauf aus OneDrive …';
+    const r = await graph(await odPath(SYNC_FILE) + ':/content'); if (r.ok) mergeData(await r.json());
+    st.textContent = 'Speichere Kunden und Verlauf im Shop …';
+    const ok = await syncShop(true); if (!ok) throw new Error('Kunden/Verlauf konnten nicht im Shop gespeichert werden');
+    let n = 0, neu = 0, fehler = 0;
+    for (let y = 2025; y <= new Date().getFullYear(); y++) {
+      const ordner = jahresOrdner(y + '-01-01');
+      let pfad = await odPath(ordner) + ':/children?$top=200';
+      while (pfad) {
+        const l = await graph(pfad); if (l.status === 404) break; if (!l.ok) throw new Error('OneDrive-Ordner ' + ordner + ': HTTP ' + l.status);
+        const j = await l.json();
+        for (const it of j.value || []) {
+          if (!it.file || !/\.pdf$/i.test(it.name)) continue;
+          n++; st.textContent = `Kopiere PDFs in den Shop … ${n} (${ordner})`;
+          try { const b = await (await fetch(it['@microsoft.graph.downloadUrl'])).blob(); const a = await shopUpload(b, it.name, { datum: y + '-01-01' }, true); if (!a?.schon) neu++; }
+          catch (e) { fehler++; }
+        }
+        pfad = j['@odata.nextLink'] ? j['@odata.nextLink'].replace('https://graph.microsoft.com/v1.0', '') : '';
+      }
+    }
+    st.textContent = `✔ Fertig: Kunden und Verlauf übernommen, ${n} PDFs geprüft, ${neu} neu im Shop abgelegt` + (fehler ? `, ${fehler} Fehler – bitte nochmal starten (bereits kopierte werden übersprungen).` : '.');
+    renderKunden();
+  } catch (e) { st.textContent = 'Fehler: ' + e.message; }
+  finally { btn.disabled = false; }
+}
+$('#btn-od-uebernahme').onclick = uebernahmeAusOneDrive;
+
 /* ---------- Lagerbuchungen: verkaufte Mengen für die Excel-Produktliste ---------- */
 // Die App legt neben der Produktliste die Datei _lagerbuchungen.csv ab (eine Zeile je Rechnung und Artikel).
 // Das Excel-Makro liest sie beim Öffnen und zählt die Mengen in der Spalte „Verkauf“ dazu.
@@ -1657,7 +1754,7 @@ function lagerZeilen(x) {
 function lagerVormerken(x) {
   if (!x.nr || /^test/i.test(x.nr)) return;          // Test-Rechnungen buchen nichts
   const zeilen = lagerZeilen(x); if (istGS(x)) zeilen.forEach(z => { z.menge = -z.menge; z.betrag = -z.betrag; });   // Gutschrift: Verkauf wird wieder abgezogen
-  if (S.lagerExcel !== false) { const offen = store.get('lagerOffen', {}); offen[x.nr] = { ts: Date.now(), zeilen }; store.set('lagerOffen', offen); }
+  if (S.lagerExcel !== false && !ablageShop()) { const offen = store.get('lagerOffen', {}); offen[x.nr] = { ts: Date.now(), zeilen }; store.set('lagerOffen', offen); }
   if (S.shop?.buchen && shopZugang()) { const o2 = store.get('lagerOffenShop', {}); o2[x.nr] = { ts: Date.now(), zeilen }; store.set('lagerOffenShop', o2); }
 }
 
@@ -1703,7 +1800,7 @@ async function shopTest() {
 let lagerLaeuft = false;
 async function lagerSenden() {
   const offen = store.get('lagerOffen', {}); const nrs = Object.keys(offen);
-  if (!nrs.length || !S.od.clientId || lagerLaeuft) return;
+  if (!nrs.length || !S.od.clientId || ablageShop() || lagerLaeuft) return;
   lagerLaeuft = true;
   try {
     const path = '/me/drive/root:/' + String(S.lagerPfad || 'PREISFLIEGER/Produktlisten/Produktliste').split('/').filter(Boolean).map(encodeURIComponent).join('/') + '/' + LAGER_DATEI + ':/content';
@@ -1738,6 +1835,7 @@ async function odLoadArtikel() {
   } catch (e) { }
 }
 async function syncCloud(push) {
+  if (ablageShop()) return syncShop(push);
   if (!S.od.clientId) return false;
   try {
     await odToken();
@@ -1768,7 +1866,9 @@ async function syncCloud(push) {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { lagerShopSenden(false); nrAktualisieren(); } });
   nrAktualisieren();
   odBanner(); document.addEventListener('visibilitychange', () => { if (!document.hidden) odBanner(); });
-  if (S.od.clientId) odInit().then(app => { if (app.getActiveAccount()) { odLoadArtikel(); } if (app.getActiveAccount()) { lagerSenden(); } if (app.getActiveAccount()) syncCloud(false).then(ok => { if (ok && !inv.saved && !inv.lines.length) { inv.nr = nextNr(inv.typ || 'rechnung'); renderHead(); saveDraft(); } }); }).catch(() => { });
+  const nrNachAbgleich = ok => { if (ok && !inv.saved && !inv.lines.length) { inv.nr = nextNr(inv.typ || 'rechnung'); renderHead(); saveDraft(); } };
+  if (ablageShop()) { syncCloud(false).then(nrNachAbgleich); document.addEventListener('visibilitychange', () => { if (!document.hidden) syncCloud(false); }); }
+  else if (S.od.clientId) odInit().then(app => { if (app.getActiveAccount()) { odLoadArtikel(); } if (app.getActiveAccount()) { lagerSenden(); } if (app.getActiveAccount()) syncCloud(false).then(ok => { if (ok && !inv.saved && !inv.lines.length) { inv.nr = nextNr(inv.typ || 'rechnung'); renderHead(); saveDraft(); } }); }).catch(() => { });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
 })();
 </script>
