@@ -1691,7 +1691,11 @@ function syncShop(push) {
         if (!res.ok) throw new Error(res.status === 403 ? 'Zugang falsch' : 'HTTP ' + res.status);
         const g = await res.json();
         if (g.daten) mergeData(g.daten);
-        if (!push && g.daten) { renderKunden(); return true; }
+        if (!push && g.daten) {   // nur hochladen, wenn dieses Gerät etwas hat, das im Shop fehlt (z. B. Rechnung, die nur hier gespeichert war)
+          const sv = new Set((g.daten.verlauf || []).map(h => h.nr + '|' + (h.ts || 0))), sk = g.daten.kunden || {};
+          const fehlt = store.get('verlauf', []).some(h => !sv.has(h.nr + '|' + (h.ts || 0))) || Object.entries(store.get('kunden', {})).some(([k, v]) => !sk[k] || (v.ts || 0) > (sk[k].ts || 0));
+          if (!fehlt) { renderKunden(); return true; }
+        }
         const data = { app: 'preisflieger-rechnung', zaehler: getCounter(), kunden: store.get('kunden', {}), kundenGeloescht: store.get('kundenGeloescht', {}), verlaufGeloescht: store.get('verlaufGeloescht', {}), verlauf: store.get('verlauf', []).slice(0, 500) };
         const p = await shopPost('daten', { daten: data, stand: g.stand || '' });
         if (p.status === 200) { renderKunden(); return true; }
