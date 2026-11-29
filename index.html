@@ -1404,7 +1404,7 @@ function renderHist() {
     box.append(el);
   }
 }
-$('#btn-hist').onclick = () => { renderHist(); $('#dlg-hist').showModal(); };
+$('#btn-hist').onclick = async () => { renderHist(); $('#dlg-hist').showModal(); if (ablageShop() && await syncCloud(false)) renderHist(); };   // immer den neuesten Stand vom Shop
 
 /* ---------- An den Kunden senden (E-Mail / WhatsApp mit Link zum PDF in OneDrive, oder PDF als Anhang) ---------- */
 let sendX = null;
@@ -1495,7 +1495,8 @@ $('#dlg-set').addEventListener('input', e => {
   setPath(S, el.dataset.s, el.type === 'checkbox' ? el.checked : el.value); saveSettings();
   if (['kleinunternehmer', 'qr'].includes(el.dataset.s) || el.dataset.s.startsWith('bank')) { renderHead(); renderLines(); }
 });
-$('#dlg-set').addEventListener('change', e => { if (e.target.id === 's-feedurl' || e.target.id === 's-shop-feed' || (e.target.id === 's-shop-zugang' && S.shop.feed)) loadFeed(true); if (e.target.id === 's-od-link') { S.od.ziel = null; saveSettings(); } });
+$('#dlg-set').addEventListener('change', e => { if (e.target.id === 's-feedurl' || e.target.id === 's-shop-feed' || (e.target.id === 's-shop-zugang' && S.shop.feed)) loadFeed(true); if (e.target.id === 's-od-link') { S.od.ziel = null; saveSettings(); }
+  if (['s-shop-ablage', 's-shop-zugang'].includes(e.target.id)) setTimeout(() => { if (ablageShop()) syncCloud(false).then(ok => { if (ok) { toast('Kunden und Verlauf aus dem Shop geholt.', 'ok'); nrAktualisieren(); } }); odBanner(); }, 50); });
 $('#s-lastnr').addEventListener('change', e => {
   const p = parseNr(e.target.value); if (!p) { toast('Nummer passt nicht zum Nummernformat.', 'err'); return; }
   store.set('zaehler', { jahr: p.jahr ?? new Date().getFullYear(), n: p.n });
