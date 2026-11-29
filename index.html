@@ -1366,7 +1366,7 @@ function renderHist() {
         toast(`Gutschrift ${inv.nr} zu Rechnung ${h.nr} angelegt – Positionen und Mengen anpassen, die nicht zurückkommen, entfernen.`, 'ok', null, 7000);
       }
       if (a === 'del') {
-        if (e.target.dataset.sure) { store.set('verlauf', store.get('verlauf', []).filter(x => x.id !== h.id)); renderHist(); }
+        if (e.target.dataset.sure) { store.set('verlauf', store.get('verlauf', []).filter(x => x.id !== h.id)); const t = store.get('verlaufGeloescht', {}); t[h.nr] = Date.now(); store.set('verlaufGeloescht', t); renderHist(); syncCloud(true); }   // Löschen auch auf dem anderen Gerät
         else { e.target.dataset.sure = '1'; e.target.textContent = 'Wirklich löschen?'; }
       }
     });
